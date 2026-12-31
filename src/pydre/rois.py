@@ -52,29 +52,69 @@ def sliceByTime(
     return dataframeslice
 
 
+def _read_roi_csv(
+    filename: Path | str, reader: str, required: Sequence[str], *, uppercase: bool = False
+) -> pl.DataFrame:
+    """Read a definition file and validate it before any drive is split.
+
+    Args:
+        filename: Path to the CSV definition.
+        reader: ROI type to identify in diagnostics.
+        required: Mandatory columns in display order.
+        uppercase: Match headers in uppercase for spatial definitions.
+
+    Returns:
+        The parsed table, including any metadata columns.
+
+    Raises:
+        ValueError: A required header or cell is missing.
+    """
+    table = pl.read_csv(filename, raise_if_empty=False)
+    headers = table.columns
+    if uppercase:
+        table = table.rename({name: name.upper() for name in headers})
+    missing = [name for name in required if name not in table.columns]
+    if missing:
+        found = ", ".join(headers) or "(none)"
+        raise ValueError(
+            f"{reader} file {filename} is missing required columns: "
+            f"{', '.join(missing)}. Found: {found}"
+        )
+
+    for name in required:
+        column = table[name]
+        empty = column.is_null()
+        if column.dtype == pl.String:
+            empty = empty | (column.str.strip_chars() == "")
+        if empty.any():
+            # CSV record numbers include the header, even for quoted multiline fields.
+            row = empty.arg_max() + 2
+            raise ValueError(f"{reader} file {filename}, row {row}: missing {name}")
+    return table
+
+
 class TimeROI(ROIProcessor):
     rois: dict
     rois_meta: set
     timecol: str
 
-    def __init__(self, filename: Path, timecol: str = "DatTime", **kwargs):
-        # parse time filename values
-        pl_rois = pl.read_csv(filename)
-        roi_list = []
+    def __init__(self, filename: Path | str, timecol: str = "DatTime", **kwargs):
+        pl_rois = _read_roi_csv(filename, "TimeROI", ["ROI", "time_start", "time_end"])
         self.rois = {}
         self.rois_meta = set()
         self.timecol = timecol
-        for r in pl_rois.rows(named=True):
-            if isinstance(r, dict):
-                roi_list.append(r)
-            elif isinstance(r, tuple):
-                roi_list.append(r._asdict())
-        for r in roi_list:
+        for row, r in enumerate(pl_rois.iter_rows(named=True), start=2):
             roi_definition = {}
-            meta_values = [r["ROI"]]
+            meta_values = [str(r["ROI"])]
             for k, v in r.items():
                 if k == "time_start" or k == "time_end":
-                    roi_definition[k] = self.parseTimeStamp(v)
+                    try:
+                        roi_definition[k] = self.parseTimeStamp(v)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"TimeROI file {filename}, row {row}: invalid {k}. "
+                            "Expected seconds, mm:ss or hh:mm:ss."
+                        ) from exc
                 elif k != "ROI":
                     roi_definition[k] = str(v)
                     meta_values.append(str(v))
@@ -195,26 +235,19 @@ class SpaceROI(ROIProcessor):
     y_column_name = "YPos"
 
     def __init__(self, filename: Path | str, nameprefix: str = "", **kwargs):
-        pl_rois = pl.read_csv(filename, has_header=True)
-
-        # Normalize column names to uppercase for case-insensitive matching
-        pl_rois = pl_rois.rename({col: col.upper() for col in pl_rois.columns})
-
-        expected_columns = ["ROI", "X1", "X2", "Y1", "Y2"]
-        if not set(expected_columns).issubset(set(pl_rois.columns)):
-            logger.error(
-                f"SpaceROI file {filename} does not contain expected columns {expected_columns}"
-            )
-            raise ValueError
-
         coordinate_columns = ["X1", "X2", "Y1", "Y2"]
+        pl_rois = _read_roi_csv(
+            filename, "SpaceROI", ["ROI", *coordinate_columns], uppercase=True
+        )
         try:
             pl_rois = pl_rois.with_columns(
                 [pl.col(c).cast(pl.Float64) for c in coordinate_columns]
             )
         except pl.exceptions.InvalidOperationError as e:
             logger.error(f"SpaceROI file {filename} has non-numeric coordinate columns: {e}")
-            raise ValueError(f"Coordinate columns must be numeric: {e}") from e
+            raise ValueError(
+                f"SpaceROI file {filename}. Coordinate columns must be numeric: {e}"
+            ) from e
 
         self.roi_info: list[SpaceROIRegion] = [
             SpaceROIRegion(name=row["ROI"], x1=row["X1"], x2=row["X2"], y1=row["Y1"], y2=row["Y2"])
