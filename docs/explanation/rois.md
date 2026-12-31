@@ -18,9 +18,15 @@ The time ROI file `.csv` is formatted as below:
 | ...          | ...            | ...          | 
 | _ROI name N_ | _start time N_ | _end time N_ |
 
-By default, every time ROIs is applied to every data file given.
+Use the exact headers `ROI`, `time_start` and `time_end` in any order. Enter each
+timestamp in its own cell as seconds, `mm:ss` or `hh:mm:ss`. For example,
+`Approach,10.5,00:30` selects the interval from 10.5 seconds up to 30 seconds.
+
+By default, every time ROI applies to every data file.
 !!! note
-    Start and end times are formatted as either `hh:mm:ss-hh:mm:ss` or `mm:ss-mm:ss`.
+    If the error lists missing columns, check the project filename and the
+    comma delimiter against the headers Pydre found. A row number counts CSV
+    records, with the header as row 1. Required cells cannot be blank.
 
 ## Specific Time ROIs
 Time ROIs can also be specified to match any metadata value and only apply ROIs to certain data files. Multiple metadata
@@ -34,6 +40,10 @@ values can be used to filter the ROIs. The specific time ROI format is below:
 | _ROI name N_ | _start time N_ | _end time N_ | _metadata 1 value 2_ | _metadata 2 value 3_ |
 
 # Space ROI
+
+Spatial definitions require `ROI`, `X1`, `X2`, `Y1` and `Y2`. Unlike time ROI
+headers, these names are case-insensitive. Provide a name and four numeric
+coordinates for each region.
 
 
 | ROI        | X1      | Y1      | X2      | Y2      |
